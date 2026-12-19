@@ -10,9 +10,9 @@
   needed; existing integrations using `'NL'` for Netherlands continue to work. See updated
   documentation in `OtherID::$countryCode`.
 
-- **[QR] `huella` parameter**: The QR content builder (`QrGeneratorService::buildQrContent`)
-  now omits the `huella` query parameter when the invoice hash has not yet been calculated
-  (i.e., is null or empty). For VERI*FACTU invoices the hash must be set before QR generation.
+- **[QR] URL parameters**: The QR URL now has the four parameters that the AEAT requires (`nif`, `numserie`,
+  `fecha` and `importe`). Before, it had `num` instead of `numserie`, no `importe`, and an extra `huella`.
+  QR codes can only be generated for `InvoiceSubmission` records.
 
 - **[FechaFinVeriFactu]** Support for the optional `FechaFinVeriFactu` field (AEAT validation
   31.1.3) has been added:
