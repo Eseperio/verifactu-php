@@ -520,6 +520,9 @@ class InvoiceSerializerTest extends TestCase
         $query->issueDate = '2023-01-01';
         $query->externalRef = 'TEST-REF-001';
 
+        // Set issuer party (ObligadoEmision, required by the schema)
+        $query->setIssuerparty('12345678Z', 'Test Company');
+
         // Set counterparty
         $query->setCounterparty('87654321X', 'Test Counterparty');
 
