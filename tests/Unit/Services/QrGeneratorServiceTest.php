@@ -5,91 +5,61 @@ declare(strict_types=1);
 namespace eseperio\verifactu\tests\Unit;
 
 use BaconQrCode\Writer;
-use PHPUnit\Framework\MockObject\MockObject;
+use eseperio\verifactu\models\InvoiceCancellation;
 use eseperio\verifactu\models\InvoiceId;
 use eseperio\verifactu\models\InvoiceRecord;
+use eseperio\verifactu\models\InvoiceSubmission;
 use eseperio\verifactu\services\QrGeneratorService;
+use eseperio\verifactu\Verifactu;
 use PHPUnit\Framework\TestCase;
 
 class QrGeneratorServiceTest extends TestCase
 {
     /**
-     * Test that the QrGeneratorService::buildQrContent method builds the correct URL.
+     * Test that the URL has only the four parameters of the AEAT specification,
+     * using the example in its section 4.
      */
     public function testBuildQrContent(): void
     {
-        // Create a mock InvoiceRecord
-        $mockInvoiceRecord = $this->getMockBuilder(InvoiceRecord::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['getInvoiceId'])
-            ->getMockForAbstractClass();
+        $invoice = $this->createInvoice('12345678&G33', 241.4);
+        $expected = 'https://prewww2.aeat.es/wlpl/TIKE-CONT/ValidarQR'
+            . '?nif=89890001K&numserie=12345678%26G33&fecha=01-01-2024&importe=241.40';
 
-        // Create an InvoiceId
-        $invoiceId = new InvoiceId();
-        $invoiceId->issuerNif = 'B12345678';
-        $invoiceId->seriesNumber = 'FACT-001';
-        $invoiceId->issueDate = '2023-01-01';
+        $this->assertSame($expected, $this->buildQrContent($invoice));
 
-        // Set up the mock InvoiceRecord
-        $mockInvoiceRecord->method('getInvoiceId')->willReturn($invoiceId);
-        $mockInvoiceRecord->hash = 'abcdef1234567890';
-
-        // Use reflection to access the protected method
-        $reflectionClass = new \ReflectionClass(QrGeneratorService::class);
-        $method = $reflectionClass->getMethod('buildQrContent');
-        $method->setAccessible(true);
-
-        // Call the method
-        $baseUrl = 'https://example.com/verify';
-        $result = $method->invoke(null, $mockInvoiceRecord, $baseUrl);
-
-        // Verify the result
-        $expectedParams = http_build_query([
-            'nif' => 'B12345678',
-            'num' => 'FACT-001',
-            'fecha' => '2023-01-01',
-            'huella' => 'abcdef1234567890',
-        ]);
-        $expected = $baseUrl . '?' . $expectedParams;
-
-        $this->assertEquals($expected, $result);
+        // The hash is not part of the URL
+        $invoice->hash = 'abcdef1234567890';
+        $this->assertSame($expected, $this->buildQrContent($invoice));
     }
 
     /**
-     * Test that the QrGeneratorService::buildQrContent omits 'huella' when hash is not set.
-     * AEAT 2026: huella is only included when the invoice hash has been calculated.
+     * Test that the amount always has a dot and two decimals.
      */
-    public function testBuildQrContentWithoutHash(): void
+    public function testBuildQrContentFormatsAmount(): void
     {
-        $mockInvoiceRecord = $this->getMockBuilder(InvoiceRecord::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['getInvoiceId'])
-            ->getMockForAbstractClass();
+        $this->assertStringEndsWith('&importe=1234567.80', $this->buildQrContent($this->createInvoice('F1', 1234567.8)));
+        $this->assertStringEndsWith('&importe=-123.45', $this->buildQrContent($this->createInvoice('F1', -123.45)));
+        $this->assertStringEndsWith('&importe=100.00', $this->buildQrContent($this->createInvoice('F1', 100)));
+    }
 
-        $invoiceId = new InvoiceId();
-        $invoiceId->issuerNif = 'B12345678';
-        $invoiceId->seriesNumber = 'FACT-001';
-        $invoiceId->issueDate = '2023-01-01';
+    /**
+     * Test that YYYY-MM-DD dates are converted to DD-MM-YYYY, as in the XML.
+     */
+    public function testBuildQrContentFormatsDate(): void
+    {
+        $invoice = $this->createInvoice();
+        $invoice->getInvoiceId()->issueDate = '2024-01-31';
 
-        $mockInvoiceRecord->method('getInvoiceId')->willReturn($invoiceId);
-        $mockInvoiceRecord->hash = null;
+        $this->assertStringContainsString('&fecha=31-01-2024&', $this->buildQrContent($invoice));
+    }
 
-        $reflectionClass = new \ReflectionClass(QrGeneratorService::class);
-        $method = $reflectionClass->getMethod('buildQrContent');
-        $method->setAccessible(true);
-
-        $baseUrl = 'https://example.com/verify';
-        $result = $method->invoke(null, $mockInvoiceRecord, $baseUrl);
-
-        // 'huella' must not appear in URL when hash is null
-        $this->assertStringNotContainsString('huella', $result);
-
-        $expectedParams = http_build_query([
-            'nif' => 'B12345678',
-            'num' => 'FACT-001',
-            'fecha' => '2023-01-01',
-        ]);
-        $this->assertEquals($baseUrl . '?' . $expectedParams, $result);
+    /**
+     * Test that cancellations, which have no amount, are rejected.
+     */
+    public function testBuildQrContentRejectsCancellations(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->buildQrContent(new InvoiceCancellation());
     }
 
     /**
@@ -154,12 +124,11 @@ class QrGeneratorServiceTest extends TestCase
      */
     public function testGenerateQrWithDefaultParameters(): void
     {
-        // Create a mock InvoiceRecord
-        $mockInvoiceRecord = $this->createMockInvoiceRecord();
+        $invoice = $this->createInvoice();
 
         // Call the method with default parameters
         $baseUrl = 'https://example.com/verify';
-        $result = QrGeneratorService::generateQr($mockInvoiceRecord, $baseUrl);
+        $result = QrGeneratorService::generateQr($invoice, $baseUrl);
 
         // Verify the result is a string (binary data)
         $this->assertIsString($result);
@@ -172,13 +141,12 @@ class QrGeneratorServiceTest extends TestCase
      */
     public function testGenerateQrWithFileDestination(): void
     {
-        // Create a mock InvoiceRecord
-        $mockInvoiceRecord = $this->createMockInvoiceRecord();
+        $invoice = $this->createInvoice();
 
         // Call the method with file destination
         $baseUrl = 'https://example.com/verify';
         $result = QrGeneratorService::generateQr(
-            $mockInvoiceRecord,
+            $invoice,
             $baseUrl,
             QrGeneratorService::DESTINATION_FILE
         );
@@ -202,13 +170,12 @@ class QrGeneratorServiceTest extends TestCase
      */
     public function testGenerateQrWithSvgRenderer(): void
     {
-        // Create a mock InvoiceRecord
-        $mockInvoiceRecord = $this->createMockInvoiceRecord();
+        $invoice = $this->createInvoice();
 
         // Call the method with SVG renderer
         $baseUrl = 'https://example.com/verify';
         $result = QrGeneratorService::generateQr(
-            $mockInvoiceRecord,
+            $invoice,
             $baseUrl,
             QrGeneratorService::DESTINATION_STRING,
             300,
@@ -227,13 +194,12 @@ class QrGeneratorServiceTest extends TestCase
      */
     public function testGenerateQrWithDifferentResolutions(): void
     {
-        // Create a mock InvoiceRecord
-        $mockInvoiceRecord = $this->createMockInvoiceRecord();
+        $invoice = $this->createInvoice();
         $baseUrl = 'https://example.com/verify';
 
         // Generate QR with small resolution
         $smallQr = QrGeneratorService::generateQr(
-            $mockInvoiceRecord,
+            $invoice,
             $baseUrl,
             QrGeneratorService::DESTINATION_STRING,
             100
@@ -241,7 +207,7 @@ class QrGeneratorServiceTest extends TestCase
 
         // Generate QR with large resolution
         $largeQr = QrGeneratorService::generateQr(
-            $mockInvoiceRecord,
+            $invoice,
             $baseUrl,
             QrGeneratorService::DESTINATION_STRING,
             300
@@ -255,24 +221,25 @@ class QrGeneratorServiceTest extends TestCase
         $this->assertGreaterThan(strlen($smallQr), strlen($largeQr));
     }
 
-    /**
-     * Helper method to create a mock InvoiceRecord.
-     */
-    private function createMockInvoiceRecord(): MockObject
+    private function createInvoice(string $seriesNumber = 'FACT-001', float|int $totalAmount = 121.0): InvoiceSubmission
     {
-        $mockInvoiceRecord = $this->getMockBuilder(InvoiceRecord::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['getInvoiceId'])
-            ->getMockForAbstractClass();
-
         $invoiceId = new InvoiceId();
-        $invoiceId->issuerNif = 'B12345678';
-        $invoiceId->seriesNumber = 'FACT-001';
-        $invoiceId->issueDate = '2023-01-01';
+        $invoiceId->issuerNif = '89890001K';
+        $invoiceId->seriesNumber = $seriesNumber;
+        $invoiceId->issueDate = '01-01-2024';
 
-        $mockInvoiceRecord->method('getInvoiceId')->willReturn($invoiceId);
-        $mockInvoiceRecord->hash = 'abcdef1234567890';
+        $invoice = new InvoiceSubmission();
+        $invoice->setInvoiceId($invoiceId);
+        $invoice->totalAmount = $totalAmount;
 
-        return $mockInvoiceRecord;
+        return $invoice;
+    }
+
+    private function buildQrContent(InvoiceRecord $record): string
+    {
+        $method = new \ReflectionMethod(QrGeneratorService::class, 'buildQrContent');
+        $method->setAccessible(true);
+
+        return $method->invoke(null, $record, Verifactu::QR_VERIFICATION_URL_TEST);
     }
 }

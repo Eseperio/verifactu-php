@@ -11,6 +11,7 @@ use BaconQrCode\Renderer\ImageRenderer;
 use BaconQrCode\Renderer\RendererStyle\RendererStyle;
 use BaconQrCode\Writer;
 use eseperio\verifactu\models\InvoiceRecord;
+use eseperio\verifactu\models\InvoiceSubmission;
 
 /**
  * Service responsible for generating QR codes for invoices according to the AEAT Verifactu specification.
@@ -107,29 +108,27 @@ class QrGeneratorService
     /**
      * Builds the QR content string according to AEAT specification.
      *
-     * The 'huella' (hash/fingerprint) parameter is included only when the invoice record
-     * has a calculated hash, as per AEAT VERI*FACTU specification. For standard VERI*FACTU
-     * invoices the hash must be set before generating the QR code.
+     * The URL must contain only these four parameters: nif, numserie, fecha and importe
+     * (section 6 of the AEAT QR specification, v0.5.0).
      *
      * @param string $baseVerificationUrl
+     * @throws \InvalidArgumentException if the record is not an invoice submission
      */
     protected static function buildQrContent(InvoiceRecord $record, $baseVerificationUrl): string
     {
+        if (!$record instanceof InvoiceSubmission) {
+            throw new \InvalidArgumentException('QR codes can only be generated for invoice submissions.');
+        }
+
         $invoiceId = $record->getInvoiceId();
-        $nif = $invoiceId->issuerNif;
-        $series = $invoiceId->seriesNumber;
-        $date = $invoiceId->issueDate;
-        $hash = $record->hash;
 
         $params = [
-            'nif' => $nif,
-            'num' => $series,
-            'fecha' => $date,
+            'nif' => $invoiceId->issuerNif,
+            'numserie' => $invoiceId->seriesNumber,
+            // Date and amount have the same format as in the XML
+            'fecha' => InvoiceSerializer::formatDate((string) $invoiceId->issueDate),
+            'importe' => number_format((float) $record->totalAmount, 2, '.', ''),
         ];
-
-        if (!empty($hash)) {
-            $params['huella'] = $hash;
-        }
 
         return rtrim($baseVerificationUrl, '?') . '?' . http_build_query($params);
     }
