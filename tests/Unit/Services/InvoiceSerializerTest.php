@@ -401,6 +401,41 @@ class InvoiceSerializerTest extends TestCase
     }
 
     /**
+     * Values with XML special characters must reach the XML unchanged.
+     */
+    public function testSpecialCharactersAreKept(): void
+    {
+        $name = 'Pérez & Hijos <S.L.> &amp; "Cía"';
+        $text = fn(\DOMDocument $dom, string $tag): string => $dom->getElementsByTagNameNS(InvoiceSerializer::SF_NAMESPACE, $tag)->item(0)->textContent;
+        // Parse the output again, as the receiver would do
+        $reload = function (\DOMDocument $dom): \DOMDocument {
+            $copy = new \DOMDocument();
+            $copy->loadXML($dom->saveXML());
+            return $copy;
+        };
+
+        $invoice = $this->createBasicInvoiceSubmission();
+        $invoice->getInvoiceId()->seriesNumber = 'A&B-1';
+        $invoice->issuerName = $name;
+        $invoice->operationDescription = $name;
+        $invoice->getRecipients()[0]->name = $name;
+        $dom = $reload(InvoiceSerializer::toInvoiceXml($invoice));
+        $this->assertSame('A&B-1', $text($dom, 'NumSerieFactura'));
+        $this->assertSame($name, $text($dom, 'NombreRazonEmisor'));
+        $this->assertSame($name, $text($dom, 'DescripcionOperacion'));
+        $recipient = $dom->getElementsByTagNameNS(InvoiceSerializer::SF_NAMESPACE, 'IDDestinatario')->item(0);
+        $this->assertSame($name, $recipient->getElementsByTagNameNS(InvoiceSerializer::SF_NAMESPACE, 'NombreRazon')->item(0)->textContent);
+
+        $wrapped = $reload(InvoiceSerializer::wrapXmlWithRegFactuStructure($dom, '12345678Z', $name));
+        $this->assertSame($name, $text($wrapped, 'NombreRazon'));
+
+        $cancellation = $this->createBasicInvoiceCancellation();
+        $cancellation->getInvoiceId()->seriesNumber = 'A&B-1';
+        $dom = $reload(InvoiceSerializer::toCancellationXml($cancellation));
+        $this->assertSame('A&B-1', $text($dom, 'NumSerieFacturaAnulada'));
+    }
+
+    /**
      * Creates a basic InvoiceSubmission for testing.
      *
      * @return InvoiceSubmission
@@ -484,6 +519,9 @@ class InvoiceSerializerTest extends TestCase
         $query->seriesNumber = 'TEST001';
         $query->issueDate = '2023-01-01';
         $query->externalRef = 'TEST-REF-001';
+
+        // Set issuer party (ObligadoEmision, required by the schema)
+        $query->setIssuerparty('12345678Z', 'Test Company');
 
         // Set counterparty
         $query->setCounterparty('87654321X', 'Test Counterparty');

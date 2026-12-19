@@ -62,7 +62,7 @@ class EventDispatcherService
         $registroEvento = $doc->createElement('RegistroEvento');
 
         // <IDVersion>
-        $registroEvento->appendChild($doc->createElement('IDVersion', $event->versionId));
+        $registroEvento->appendChild(self::createTextElement($doc, 'IDVersion', $event->versionId));
 
         // <Evento> (required, array)
         if (!empty($event->eventData) && is_array($event->eventData)) {
@@ -74,11 +74,11 @@ class EventDispatcherService
                     $subNode = $doc->createElement($key);
 
                     foreach ($value as $subKey => $subValue) {
-                        $subNode->appendChild($doc->createElement($subKey, $subValue));
+                        $subNode->appendChild(self::createTextElement($doc, $subKey, $subValue));
                     }
                     $evento->appendChild($subNode);
                 } else {
-                    $evento->appendChild($doc->createElement($key, $value));
+                    $evento->appendChild(self::createTextElement($doc, $key, $value));
                 }
             }
             $registroEvento->appendChild($evento);
@@ -87,5 +87,17 @@ class EventDispatcherService
         $doc->appendChild($registroEvento);
 
         return $doc->saveXML();
+    }
+
+    /**
+     * Creates an element with a text value.
+     * The $value argument of DOMDocument::createElement() is not escaped: a value with "&" ends up empty or altered.
+     */
+    private static function createTextElement(\DOMDocument $doc, string $name, string $value): \DOMElement
+    {
+        $element = $doc->createElement($name);
+        $element->textContent = $value;
+
+        return $element;
     }
 }
